@@ -1,7 +1,44 @@
 importScripts('/assets/ort.wasm.min.js');
 ort.env.wasm.wasmPaths = '/assets/';
 ort.env.wasm.numThreads = 1;
-const session = ort.InferenceSession.create('/assets/speaker.onnx',{executionProviders:['wasm']});
+// Version the cache independently of the page. Never put recordings or voice
+// descriptors in Cache Storage. A blocked or full cache is non-fatal.
+async function loadSpeaker(){
+  const url='/assets/speaker.onnx?v=1068e4ac3a76';
+  let cache;
+  try { cache=await self.caches?.open('synaptia-models-v1'); } catch { /* Private browsing */ }
+  const cached=await cache?.match(url).catch(()=>null);
+  const create=bytes=>ort.InferenceSession.create(bytes,{executionProviders:['wasm']});
+  if(cached){
+    try {
+      const model=await create(await cached.arrayBuffer());
+      postMessage({progress:100});
+      return model;
+    }
+    catch {await cache.delete(url).catch(()=>{});}
+  }
+  postMessage({progress:0});
+  const response=await fetch(url);
+  if(!response.ok) throw Error('Voice model download failed.');
+  const total=29292449;
+  const bytes=new Uint8Array(total);
+  const reader=response.body.getReader();
+  let offset=0,last=-1;
+  while(true){
+    const {value,done}=await reader.read();
+    if(done) break;
+    bytes.set(value,offset);
+    offset+=value.length;
+    const progress=Math.floor(offset*100/total);
+    if(progress!==last) postMessage({progress});
+    last=progress;
+  }
+  if(offset!==total) throw Error('Voice model download incomplete.');
+  const model=await create(bytes);
+  if(cache) cache.put(url,new Response(bytes)).catch(()=>{});
+  return model;
+}
+const session = loadSpeaker();
 const features = import('./voice.mjs');
 async function embed(audio){
   const {filterbank} = await features;

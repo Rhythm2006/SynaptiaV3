@@ -1,3 +1,5 @@
+import {FaceContinuity,matchId} from './tracking.mjs';
+import {warmVoice} from './audio-models.mjs';
 import {listen} from './listener.mjs';
 import {refreshNotes} from './highlights.mjs';
 
@@ -7,7 +9,18 @@ const key='synaptia.contacts.v1';
 let people=[],stream,models,run=0,front=true,box,side,face;
 let shown='',candidate='',hits=0,editing='',wasRunning=false;
 let listener,paused=false;
-let lastScan=0,noticeTimer;
+const track=new FaceContinuity();
+let noticeTimer,gapTimer,pendingFace,settingUp=false;
+const present=()=>track.fresh(performance.now()) && !document.hidden && !stream?.getVideoTracks()[0]?.muted;
+function waitForFace(){
+  if(present()) return Promise.resolve();
+  return new Promise(resolve=>{pendingFace=resolve;});
+}
+function resetGap(){
+  clearTimeout(gapTimer);
+  gapTimer=null;
+  $('tracking').hidden=true;
+}
 const get=id=>people.find(p=>p.id===id);
 
 function notice(message){
@@ -75,12 +88,17 @@ function displayNotes(person){
 }
 function silence(){
   listener?.abort();
+  pendingFace?.();
+  pendingFace=null;
+  settingUp=false;
   listener=null;
   $('mic').classList.remove('active');
   report('');
 }
 function clear(){
   silence();
+  track.reset();
+  resetGap();
   shown=candidate='';
   hits=0;
   face=box=side=null;
@@ -126,6 +144,7 @@ function anchor(){
 }
 function enroll(){
   if(shown!=='new') return;
+  if(!paused) warmVoice();
   $('profile').hidden=false;
   $('prompt').textContent='';
   $('name').textContent='Add someone';
@@ -150,7 +169,7 @@ $('profile').onsubmit=e=>{
   e.preventDefault();
   const name=$('person').value.trim();
   if(!name || people.some(p=>p.name.toLowerCase()===name.toLowerCase())) return notice('Choose a distinct name.');
-  if(shown!=='new'||!face||performance.now()-lastScan>1800) return notice('Wait for a clear face.');
+  if(shown!=='new'||!face||!present()) return notice('Wait for a clear face.');
   const id=crypto.randomUUID();
   if(store([...people,{id,name,role:$('role').value.trim(),face,notes:[]}])){
     clear();
@@ -167,6 +186,7 @@ function audioFor(id){
     return;
   }
   if(!person.voice){
+    warmVoice();
     $('prompt').textContent='With their consent, save a voiceprint to automatically capture their highlights on this device.';
     action('Set up voice',()=>begin(id,true));
     return;
@@ -175,8 +195,10 @@ function audioFor(id){
 }
 function begin(id,setup){
   if(id!==shown || !get(id) || paused) return;
+  if(setup && !present()) return notice('Look at the camera before starting.');
   silence();
   action();
+  settingUp=setup;
   const controller=listener=new AbortController();
   const {signal}=controller;
   const current=()=>!signal.aborted && shown===id && get(id) && !document.hidden;
@@ -185,27 +207,29 @@ function begin(id,setup){
     silence();
     const denied=err.name==='NotAllowedError';
     $('prompt').textContent=denied?'Allow microphone access in your browser settings.':err.message;
-    action(setup?'Retry voice setup':'Enable listening',()=>begin(id,setup));
+    const needsVoice=!get(id).voice;
+    action(needsVoice?'Retry voice setup':'Enable listening',()=>begin(id,needsVoice));
   };
   $('mic').classList.add('active');
   $('prompt').textContent=setup?'When “Speak now” appears, ask '+get(id).name+' to read alone. “It’s good to see you again. Let’s walk in the garden and talk about our day.”':'';
   listen({
-    signal,voice:get(id).voice,others:people.filter(p=>p.id!==id && p.voice).map(p=>p.voice),
+    signal,canCapture:present,waitForFace,voice:get(id).voice,others:people.filter(p=>p.id!==id && p.voice).map(p=>p.voice),
     report:(msg,n)=>{if(current()) report(msg,n);},fail,
     learn:voice=>{
       if(!current()) return;
       if(!update(id,{voice})) return fail(Error('Voice was not saved.'));
-      audioFor(id);
+      settingUp=false;
+      $('prompt').textContent='';
+      return true;
     },
     remember:text=>{
-      if(!current() || performance.now()-lastScan>1800) return;
+      if(!current() || !present()) return;
       const person=get(id);
       const notes=refreshNotes(person.notes,text);
       if(notes===person.notes) return report('Listening');
       if(!update(id,{notes,updated:Date.now()})) return fail(Error('Memory was not saved.'));
       displayNotes(get(id));
       report('Memory updated');
-
     }
   });
 }
@@ -221,22 +245,44 @@ function recognize(p){
 }
 function classify(desc){
   const matches=people.map(p=>({p,d:faceapi.euclideanDistance(p.face,desc)})).sort((a,b)=>a.d-b.d);
-  if(!matches.length || matches[0].d>.54) return 'new';
-  if(matches[0].d>.49 || (matches[1] && matches[1].d-matches[0].d<.06)) return '';
-  return matches[0].p.id;
+  return matchId(matches,shown);
+}
+function hold(other=''){
+  const extended=settingUp || !$('profile').hidden;
+  if(track.gap(performance.now(),extended,other)) return false;
+  if(!gapTimer){
+    gapTimer=setTimeout(()=>{
+      if(track.missingAt===null) return;
+      $('tracking').hidden=false;
+      gapTimer=setTimeout(()=>{
+        if(track.missingAt!==null){
+          clear();
+          welcome('Looking for a face…');
+        }
+      },extended?7300:1700);
+    },700);
+  }
+  return true;
 }
 function observe(faces){
-  lastScan=performance.now();
-  if(faces.length!==1){
-    if(shown||candidate) clear();
-    return welcome(faces.length?'One person at a time':'Looking for a face…');
+  if(faces.length>1){
+    clear();
+    return welcome('One person at a time');
   }
-  const result=faces[0], desc=Array.from(result.descriptor);
-  const id=classify(desc);
-  if(!id || (candidate && (id!==candidate || (id==='new' && faceapi.euclideanDistance(desc,face)>.49)))) clear();
-  if(!id) return welcome('Move a little closer');
-  // Hold the card still while someone types, but continue to check identity.
-  if($('profile').hidden || !box) box=result.detection.box;
+  const result=faces[0];
+  const desc=result && Array.from(result.descriptor);
+  const id=result ? classify(desc) : '';
+  const changedUnknown=id==='new' && candidate==='new' && faceapi.euclideanDistance(desc,face)>.49;
+  if(!id || changedUnknown || (candidate && id!==candidate)){
+    // Retain the UI through a brief dropout, never the authorization to
+    // process a new voice. Switch profiles only after repeated evidence.
+    if(shown && hold(changedUnknown?'different':id)) return;
+    if(candidate || shown) clear();
+    if(!id) return welcome(result?'Move a little closer':'Looking for a face…');
+  }
+  resetGap();
+  track.accept(performance.now());
+  if(!box || ($('profile').hidden && !settingUp)) box=result.detection.box;
   face=desc;
   if(candidate!==id){
     candidate=id;
@@ -244,6 +290,10 @@ function observe(faces){
     return welcome('Checking face…');
   }
   if(++hits>=2 && shown!==id) id==='new'?unknown():recognize(get(id));
+  if(shown===id && pendingFace){
+    pendingFace();
+    pendingFace=null;
+  }
   position();
 }
 async function loadModels(){
@@ -256,10 +306,16 @@ async function loadModels(){
 async function scan(token){
   if(token!==run) return;
   try{
-    const faces=await faceapi.detectAllFaces(video,new faceapi.TinyFaceDetectorOptions({inputSize:416,scoreThreshold:.53}))
+    const camera=stream.getVideoTracks()[0];
+    if(camera.muted || video.readyState<2){
+      observe([]);
+      setTimeout(()=>scan(token),250);
+      return;
+    }
+    const faces=await faceapi.detectAllFaces(video,new faceapi.TinyFaceDetectorOptions({inputSize:416,scoreThreshold:shown ? .41 : .5}))
       .withFaceLandmarks().withFaceDescriptors();
     if(token!==run) return;
-    observe(faces);
+    observe(camera.muted ? [] : faces);
     setTimeout(()=>scan(token),210);
   }catch(e){
     if(token===run){console.warn(e);stop('Recognition paused','Try restarting the camera.');}
@@ -284,7 +340,8 @@ async function start(){
     if(token!==run) return media.getTracks().forEach(t=>t.stop());
     stream=video.srcObject=media;
     const camera=stream.getVideoTracks()[0];
-    camera.onended=camera.onmute=()=>{if(run===token) stop('Camera disconnected');};
+    camera.onmute=()=>{if(run===token) observe([]);};
+    camera.onended=()=>{if(run===token) stop('Camera disconnected');};
     video.classList.toggle('front',front);
     await video.play();
     if(token!==run) return;

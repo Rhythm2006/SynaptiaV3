@@ -1,25 +1,4 @@
-// Session-local audio. Closing the listener cancels queued and in-flight work.
-function engine(path, signal, voice, others) {
-  const worker = new Worker(path,{type:path.includes('speaker')?'classic':'module'});
-  signal.addEventListener('abort',()=>worker.terminate(),{once:true});
-  return audio => new Promise((resolve,reject)=>{
-    if(signal.aborted) return reject(signal.reason);
-    const done=(error,result)=>{
-      clearTimeout(timer);
-      signal.removeEventListener('abort',abort);
-      if(error) reject(error); else resolve(result);
-    };
-    const abort=()=>done(signal.reason);
-    const timer=setTimeout(()=>done(Error('Model timed out. Please retry.')),150000);
-    signal.addEventListener('abort',abort,{once:true});
-    worker.onerror=()=>done(Error('Could not start the local model.'));
-    worker.onmessage=({data})=>{
-      if(data.error) console.warn('Local audio model failed to run.');
-      if(!data.progress) done(data.error ? Error('Could not process audio. Retry in Chrome or Edge.') : null,data);
-    };
-    worker.postMessage({audio,voice,others});
-  });
-}
+import {speaker,speech,warmVoice} from './audio-models.mjs';
 
 export class Segmenter {
   blocks=[];
@@ -50,28 +29,80 @@ export class Segmenter {
   }
 }
 
-export function listen({voice,others,signal,report,learn,remember,fail}){
-  let media,context,node;
-  const setup=!voice;
-  const segment=new Segmenter();
+export function listen({voice,others,signal,report,learn,remember,fail,canCapture,waitForFace}){
+  let media,context,node,timeout;
+  let setup=!voice;
+  let segment=new Segmenter();
   const queue=[];
-  let processing=false;
+  let processing=false,preparing=false;
   signal.addEventListener('abort',()=>{
+    clearTimeout(timeout);
     media?.getTracks().forEach(t=>t.stop());
     node?.disconnect();
     context?.close();
     queue.length=segment.blocks.length=0;
   },{once:true});
 
+  async function prepareSpeech(){
+    preparing=true;
+    report('Preparing local models…');
+    await Promise.all([speaker.warm(),speech.warm()]);
+    signal.throwIfAborted();
+    preparing=false;
+    report('Listening');
+  }
+
+  async function checkSetup(audio){
+    clearTimeout(timeout);
+    const progress=()=>{
+      const n=speaker.progress;
+      if(n==null) report('Sample captured · Preparing voice…');
+      else if(n<100) report('Sample captured · Loading voice '+n+'%');
+      else report('Checking voice…');
+    };
+    progress();
+    const interval=setInterval(progress,500);
+    signal.addEventListener('abort',()=>clearInterval(interval),{once:true});
+    try {
+      const result=await speaker.run({audio,others},signal);
+      if(!result.accepted) throw Error('Use one clear voice in a quiet room and retry.');
+      return result.vector;
+    } finally {clearInterval(interval);}
+  }
+
+  async function processQueue(){
+    processing=true;
+    while(queue.length && !signal.aborted){
+      const audio=queue.shift();
+      if(setup){
+        const vector=await checkSetup(audio);
+        await waitForFace();
+        signal.throwIfAborted();
+        if(!learn(vector)) return;
+        // Transition to verification on the same mic and loaded speaker model.
+        voice=vector;
+        setup=false;
+        segment=new Segmenter();
+        await prepareSpeech();
+        continue;
+      }
+      const {accepted}=await speaker.run({audio,voice,others},signal);
+      if(!accepted){report('Other voice ignored');continue;}
+      if(!preparing) report('Listening');
+      const {text}=await speech.run({audio},signal);
+      await waitForFace();
+      signal.throwIfAborted();
+      remember(text);
+    }
+    processing=false;
+  }
+
   async function start(){
     context=new AudioContext({sampleRate:16000});
     context.resume().catch(()=>{});
-    const speaker=engine('/static/speaker.js',signal,voice,others);
-    if(setup){
-      report('Loading voice model…');
-      await speaker();
-      if(signal.aborted) return;
-    }
+    // Capture immediately, even on a cold network. Verification still gates
+    // enrollment and transcription. The setup timeout only covers recording.
+    warmVoice();
     report('Allow microphone access');
     media=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true}});
     if(signal.aborted) return media.getTracks().forEach(t=>t.stop());
@@ -81,38 +112,15 @@ export function listen({voice,others,signal,report,learn,remember,fail}){
       if(signal.aborted) return;
       if(context.state!=='running') throw Error('Tap to enable listening.');
     }
-    if(!setup) report('Preparing local models…');
-    const speech=setup?null:engine('/static/speech.js',signal);
-    // Buffer at most two local utterances during a cold model download.
-    const ready=setup?Promise.resolve():Promise.all([speaker(),speech()]);
-    ready.catch(fail);
     await context.audioWorklet.addModule('/static/capture.js');
-
     if(signal.aborted) return;
-    async function processQueue(){
-      processing=true;
-      await ready;
-      while(queue.length && !signal.aborted){
-        const audio=queue.shift();
-        if(setup) report('Checking voice…');
-        const {vector,accepted}=await speaker(audio);
-        if(signal.aborted) return;
-        if(setup) {
-          if(!accepted) throw Error('Use one clear voice in a quiet room and retry.');
-          learn(vector);
-          return;
-        }
-        if(!accepted){report('Other voice ignored');continue;}
-        report('Listening');
-        const {text}=await speech(audio);
-        if(signal.aborted) return;
-        remember(text);
-      }
-      processing=false;
-    }
     node=new AudioWorkletNode(context,'capture');
     node.port.onmessage=({data})=>{
       if(signal.aborted || (setup && processing)) return;
+      if(!canCapture()){
+        if(!setup && segment.blocks.length) segment=new Segmenter();
+        return;
+      }
       const audio=segment.push(data,setup);
       if(setup && segment.blocks.length%12===0 && segment.active) report('Speak now',Math.min(segment.blocks.length/535,segment.active/175));
       if(!audio) return;
@@ -121,15 +129,13 @@ export function listen({voice,others,signal,report,learn,remember,fail}){
       if(!processing) processQueue().catch(fail);
     };
     context.createMediaStreamSource(media).connect(node).connect(context.destination);
-    if(!setup){
-      await ready;
-      if(!signal.aborted) report('Listening');
-    }
     if(setup){
+      // Once permission is granted, overlap the transcription download with
+      // voice setup. Do not send the enrollment audio to Whisper.
+      if(!navigator.connection?.saveData) speech.warm().catch(()=>{});
       report('Speak now',0);
-      const timeout=setTimeout(()=>fail(Error('No clear sample. Speak for six seconds and retry.')),30000);
-      signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
-    }
+      timeout=setTimeout(()=>fail(Error('No clear sample. Speak for six seconds and retry.')),45000);
+    }else await prepareSpeech();
   }
   start().catch(fail);
 }

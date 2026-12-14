@@ -85,3 +85,4 @@ dialog>small,#entries{margin-top:18px}
   #welcome svg{display:none}header{top:8px}footer{bottom:8px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#tracking:not([hidden]) ~ #live{display:none}
