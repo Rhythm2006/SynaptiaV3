@@ -1072,8 +1072,8 @@ async function updateActiveModels() {
   }
 })();
 
-// Poll every 15 seconds to ensure UI reflects any model rotation
-setInterval(updateActiveModels, 15000);
+
+
 
 console.log('[Synaptia] Neurological Companion Platform — loaded successfully');
 

@@ -45,5 +45,5 @@ Thumbs.db
 # Documentation
 *.md
 
-/public/
+/public/*
 static/data/
