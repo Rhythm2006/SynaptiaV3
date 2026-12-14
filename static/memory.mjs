@@ -1,7 +1,8 @@
 import {FaceContinuity,matchId} from './tracking.mjs';
-import {warmVoice} from './audio-models.mjs';
+import {AudioModel,warmVoice} from './audio-models.mjs';
 import {listen} from './listener.mjs';
-import {refreshNotes} from './highlights.mjs';
+import {collectLines,selectCues} from './highlights.mjs';
+import {conversationHistory,withVisit,recall,visitLabel} from './visits.mjs';
 
 const $=id=>document.getElementById(id);
 const video=$('video'), card=$('card'), library=$('library');
@@ -67,27 +68,130 @@ function action(label='',fn=null){
   $('action').onclick=fn;
 }
 function report(msg,progress){
-  if(msg==='Other voice ignored' || msg==='Memory updated'){
+  if(['Other voice ignored','Highlights saved','Try a longer phrase','No words detected · try again'].includes(msg)){
     const active=listener;
     setTimeout(()=>{
       if(active && listener===active && $('state').textContent===msg) report('Listening');
     },2700);
   }
   $('live').hidden=!msg;
-  $('live').classList.toggle('listening',msg==='Listening'||msg==='Speak now');
+  $('live').classList.toggle('listening',msg==='Listening'||msg==='Speak now'||msg==='Hearing speech…');
   $('state').textContent=msg;
   $('level').hidden=!(progress>=0);
   if(progress>=0) $('level').firstElementChild.value=progress;
 }
+const semantic=new AudioModel('/static/semantic.js','module');
+const recent=new Map();
+let activeVisit=null,showPrevious=false,revision=0;
+
+function openVisit(person){
+  const now=Date.now();
+  const prior=recent.get(person.id);
+  // A lost camera match and a quick return are still the same conversation.
+  if(prior && now-prior.left<60000 && prior.revision===revision){
+    activeVisit=prior;
+  }else{
+    activeVisit={
+      id:crypto.randomUUID(),at:now,personId:person.id,previousSeen:person.lastSeen,
+      revision,lines:[],ranking:0
+    };
+    update(person.id,{lastSeen:now});
+  }
+  recent.delete(person.id);
+  showPrevious=!!recall(get(person.id),activeVisit.id).last;
+  displayNotes(get(person.id));
+}
+
 function displayNotes(person){
-  $('notes').replaceChildren(...(person?.notes||[]).slice(0,2).map(text=>{
+  $('visit').hidden=!person;
+  if(!person || !activeVisit){
+    $('notes').replaceChildren();
+    $('when').textContent='';
+    return;
+  }
+  const {last,now}=recall(person,activeVisit.id);
+  const selected=showPrevious && last ? last : now || last;
+  $('visitSwitch').hidden=!(last && now);
+  $('previous').setAttribute('aria-pressed',String(selected===last));
+  $('current').setAttribute('aria-pressed',String(selected===now));
+  if(selected){
+    $('when').textContent=(selected.legacy?'':selected===last?'Last conversation · ':'This visit · ')+visitLabel(selected);
+  }else if(activeVisit.previousSeen){
+    $('when').textContent='Last seen · '+visitLabel({at:activeVisit.previousSeen});
+  }else{
+    $('when').textContent=person.added?'First meeting · '+visitLabel({at:person.added}):'No conversation saved yet';
+  }
+  // Don't re-announce the previous highlights when only the current visit changed.
+  const visible=Array.from($('notes').children,li=>li.textContent);
+  if(JSON.stringify(visible)===JSON.stringify(selected?.notes||[])) return;
+  $('notes').replaceChildren();
+  for(const text of selected?.notes||[]){
     const li=document.createElement('li');
     li.textContent=text;
-    return li;
-  }));
+    $('notes').append(li);
+  }
 }
-function silence(){
-  listener?.abort();
+$('previous').onclick=()=>{showPrevious=true;displayNotes(get(shown));};
+$('current').onclick=()=>{
+  showPrevious=false;
+  $('current').classList.remove('unread');
+  displayNotes(get(shown));
+};
+
+function transcriptLine(text){
+  const p=document.createElement('p');
+  p.textContent=text;
+  const transcript=$('transcript');
+  if(!transcript.children.length) transcript.textContent='';
+  if(transcript.lastElementChild?.textContent===text) return;
+  transcript.append(p);
+  while(transcript.children.length>6) transcript.firstElementChild.remove();
+  transcript.scrollTop=transcript.scrollHeight;
+}
+
+function acceptSpeech(visit,text){
+  if(!visit || visit.revision!==revision || !get(visit.personId)) return;
+  const visible=()=>visit===activeVisit && shown===visit.personId;
+  if(visible()) transcriptLine(text);
+  const previous=recall(get(visit.personId),visit.id).now?.notes||[];
+  const lines=collectLines(visit.lines.length?visit.lines:previous,text,previous);
+  if(!lines.length || JSON.stringify(visit.lines)===JSON.stringify(lines)){
+    if(visible()) report('Listening');
+    return;
+  }
+  visit.lines=lines;
+  const rank=++visit.ranking;
+  function save(notes){
+    const person=get(visit.personId);
+    if(!person || visit.revision!==revision || rank!==visit.ranking || !notes.length) return;
+    const existing=recall(person,visit.id).now;
+    if(JSON.stringify(existing?.notes)===JSON.stringify(notes)){
+      if(visible() && $('state').textContent==='Transcribing…') report('Listening');
+      return;
+    }
+    const record={id:visit.id,at:visit.at,notes};
+    if(!update(person.id,withVisit(person,record))) return;
+    if(shown===person.id){
+      if(visible() && showPrevious) $('current').classList.add('unread');
+      displayNotes(get(person.id));
+      if(visible() && !paused && !settingUp) report('Highlights saved');
+    }
+  }
+  save(selectCues(lines,previous));
+  if(lines.length<2) return;
+  // Never block capture or lose the local selection if MiniLM is still loading.
+  // Discard a stale ranking after new speech, an edit, or a deletion.
+  clearTimeout(visit.timer);
+  visit.timer=setTimeout(async()=>{
+    if(visit.revision!==revision || rank!==visit.ranking) return;
+    try {
+      const {scores}=await semantic.run({lines},AbortSignal.timeout(120000));
+      save(selectCues(lines,previous,scores));
+    }catch { /* The immediate offline cues are already saved. */ }
+  },450);
+}
+function silence(reason){
+  listener?.abort(reason);
   pendingFace?.();
   pendingFace=null;
   settingUp=false;
@@ -95,8 +199,19 @@ function silence(){
   $('mic').classList.remove('active');
   report('');
 }
-function clear(){
-  silence();
+function clear(reason='away'){
+  silence(reason);
+  if(activeVisit){
+    const old=activeVisit;
+    old.left=Date.now();
+    recent.set(old.personId,old);
+    setTimeout(()=>{if(recent.get(old.personId)===old && Date.now()-old.left>=60000) recent.delete(old.personId);},61000);
+    activeVisit=null;
+  }
+  $('current').classList.remove('unread');
+  $('captions').hidden=true;
+  $('captions').open=false;
+  $('transcript').replaceChildren();
   track.reset();
   resetGap();
   shown=candidate='';
@@ -156,7 +271,7 @@ function unknown(){
   card.classList.add('new');
   $('kind').textContent='New face';
   $('name').textContent='Unrecognized';
-  $('prompt').textContent='Would you like to remember this person?';
+  $('prompt').textContent='No matching face is saved here. Would you like to add this person?';
   action('Add person',enroll);
   anchor();
 }
@@ -171,7 +286,7 @@ $('profile').onsubmit=e=>{
   if(!name || people.some(p=>p.name.toLowerCase()===name.toLowerCase())) return notice('Choose a distinct name.');
   if(shown!=='new'||!face||!present()) return notice('Wait for a clear face.');
   const id=crypto.randomUUID();
-  if(store([...people,{id,name,role:$('role').value.trim(),face,notes:[]}])){
+  if(store([...people,{id,name,role:$('role').value.trim(),face,added:Date.now(),notes:[],visits:[]}])){
     clear();
     welcome('Checking face…');
   }
@@ -199,6 +314,7 @@ function begin(id,setup){
   silence();
   action();
   settingUp=setup;
+  const visit=activeVisit;
   const controller=listener=new AbortController();
   const {signal}=controller;
   const current=()=>!signal.aborted && shown===id && get(id) && !document.hidden;
@@ -211,6 +327,8 @@ function begin(id,setup){
     action(needsVoice?'Retry voice setup':'Enable listening',()=>begin(id,needsVoice));
   };
   $('mic').classList.add('active');
+  $('captions').hidden=setup;
+  if(!$('transcript').children.length) $('transcript').textContent='Speech matching this voice will appear after a pause.';
   $('prompt').textContent=setup?'When “Speak now” appears, ask '+get(id).name+' to read alone. “It’s good to see you again. Let’s walk in the garden and talk about our day.”':'';
   listen({
     signal,canCapture:present,waitForFace,voice:get(id).voice,others:people.filter(p=>p.id!==id && p.voice).map(p=>p.voice),
@@ -219,18 +337,11 @@ function begin(id,setup){
       if(!current()) return;
       if(!update(id,{voice})) return fail(Error('Voice was not saved.'));
       settingUp=false;
+      $('captions').hidden=false;
       $('prompt').textContent='';
       return true;
     },
-    remember:text=>{
-      if(!current() || !present()) return;
-      const person=get(id);
-      const notes=refreshNotes(person.notes,text);
-      if(notes===person.notes) return report('Listening');
-      if(!update(id,{notes,updated:Date.now()})) return fail(Error('Memory was not saved.'));
-      displayNotes(get(id));
-      report('Memory updated');
-    }
+    remember:text=>acceptSpeech(visit,text)
   });
 }
 function recognize(p){
@@ -239,7 +350,7 @@ function recognize(p){
   $('kind').textContent='Recognized';
   $('name').textContent=p.name;
   $('relation').textContent=p.role||'';
-  displayNotes(p);
+  openVisit(p);
   anchor();
   audioFor(p.id);
 }
@@ -324,6 +435,7 @@ async function scan(token){
 function stop(title='Camera off',subtitle='Start the camera to recall someone’s highlights.'){
   run++;
   clear();
+  recent.clear();
   stream?.getTracks().forEach(t=>t.stop());
   stream=video.srcObject=null;
   document.body.classList.remove('ready');
@@ -379,7 +491,10 @@ function entries(){
       editing=p.id;
       for(const item of $('entries').children) item.classList.toggle('selected',item===button);
       $('editRole').value=p.role||'';
-      $('editNotes').value=p.notes.slice(0,2).join('\n');
+      const history=conversationHistory(get(p.id));
+      $('history').replaceChildren(...history.map(v=>new Option(visitLabel(v),v.id)),new Option('Add a note for today',''));
+      $('history').onchange=editVisit;
+      editVisit();
       $('voiceReset').hidden=!p.voice;
       $('edit').hidden=false;
       $('edit').scrollIntoView({block:'nearest'});
@@ -396,21 +511,43 @@ $('people').onclick=()=>{
 };
 $('close').onclick=()=>library.close();
 library.onclose=()=>{if(wasRunning) start();};
+function selectedRecord(){
+  return conversationHistory(get(editing)).find(v=>v.id===$('history').value);
+}
+function editVisit(){
+  const record=selectedRecord();
+  $('editNotes').value=(record?.notes||[]).join('\n');
+  $('deleteVisit').hidden=!record;
+}
+$('deleteVisit').onclick=()=>{
+  const record=selectedRecord();
+  if(!record || !confirm('Delete these highlights?')) return;
+  revision++;
+  if(update(editing,withVisit(get(editing),{...record,notes:[]}))) entries();
+};
 $('edit').onsubmit=e=>{
   e.preventDefault();
   const notes=$('editNotes').value.split('\n').map(s=>s.trim()).filter(Boolean);
   if(notes.length>2 || notes.some(n=>n.length>90)) return alert('Use up to two reminders of 90 characters each.');
-  if(update(editing,{role:$('editRole').value.trim(),notes,updated:Date.now()})) library.close();
+  const record=selectedRecord();
+  if(record && !notes.length) return alert('Use Delete this conversation to remove all its highlights.');
+  const note=record||{id:crypto.randomUUID(),at:Date.now(),legacy:true};
+  revision++;
+  if(update(editing,{role:$('editRole').value.trim(),...withVisit(get(editing),{...note,notes})})) library.close();
 };
 $('voiceReset').onclick=()=>{
-  if(confirm('Remove the voice sample? Listening will stay off for this person until setup is repeated.') && update(editing,{voice:null})) entries();
+  if(confirm('Remove the voice sample? Listening will stay off for this person until setup is repeated.') && update(editing,{voice:null})){
+    revision++;
+    entries();
+  }
 };
 $('forget').onclick=()=>{
   if(confirm('Forget '+get(editing).name+' and delete their face, voice and notes?') && store(people.filter(p=>p.id!==editing))) entries();
 };
 window.addEventListener('storage',e=>{
   if(!e.key || e.key===key || e.key==='synaptia.muted'){
-    clear();load();
+    revision++;
+    clear('storage');recent.clear();load();
     micLabel();
     if(library.open) entries();
   }

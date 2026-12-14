@@ -30,6 +30,13 @@
   <section class="glass" id="card" hidden aria-labelledby="name">
     <div class="eyebrow"><span class="dot"></span><span id="kind">New face</span></div>
     <h1 id="name"></h1><p id="relation"></p>
+    <div id="visit" hidden>
+      <div class="row" id="visitSwitch" hidden>
+        <button id="previous">Last time</button>
+        <button id="current">This visit</button>
+      </div>
+      <small id="when"></small>
+    </div>
     <ul id="notes" aria-live="polite"></ul>
     <p id="prompt"></p>
     <form id="profile" hidden>
@@ -42,6 +49,11 @@
     <div id="level" hidden><progress max="1" value="0"></progress></div>
     <p id="tracking" role="status" hidden>Face out of view. Look back at the camera to resume.</p>
     <div id="live" role="status" hidden><span class="bars"><i></i><i></i><i></i><i></i><i></i></span><span id="state"></span></div>
+    <details id="captions" hidden>
+      <summary>Live transcript</summary>
+      <div id="transcript" aria-live="polite"></div>
+      <small>Recent speech only. Check for mistakes.</small>
+    </details>
   </section>
 </main>
 <footer>
@@ -58,9 +70,11 @@
   <div id="entries"></div>
   <form id="edit" hidden>
     <label>Relationship<input id="editRole" maxlength="45"></label>
+    <label>Conversation history<select id="history"></select></label>
     <label>Highlights · one per line<textarea id="editNotes" rows="4" maxlength="400"></textarea></label>
     <small>Up to two short reminders. Edit or remove anything inaccurate.</small>
     <button class="primary">Save changes</button>
+    <button type="button" id="deleteVisit">Delete this conversation</button>
     <button type="button" id="voiceReset">Remove voice &amp; stop automatic notes</button>
     <button type="button" id="forget">Forget person</button>
   </form>

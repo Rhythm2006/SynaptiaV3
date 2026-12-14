@@ -8,7 +8,7 @@ export class Segmenter {
   push(block,setup){
     let sum=0;
     for(const x of block) sum+=x*x;
-    const speech=Math.sqrt(sum/block.length)>.009;
+    const speech=Math.sqrt(sum/block.length)>(setup ? .009 : .005);
     // Enrollment compares two halves. Do not let a long pause consume a
     // whole half or complete the progress bar with mostly room noise.
     if(setup && !speech && (!this.active || this.silence>=20)) return;
@@ -18,9 +18,12 @@ export class Segmenter {
     if(this.active<4 && this.blocks.length>32) this.blocks.shift();
     const n=this.blocks.length;
     if(setup ? n<535 || this.active<175 : n<1250 && this.silence<100) return;
-    const end=n-Math.max(0,this.silence-18);
+    return this.finish(setup);
+  }
+  finish(setup=false){
+    const end=this.blocks.length-Math.max(0,this.silence-18);
     let audio;
-    if(end>=(setup?480:185) && this.active>=(setup?160:55)){
+    if(end>=(setup?480:145) && this.active>=(setup?160:48)){
       audio=new Float32Array(end*128);
       for(let i=0;i<end;i++) audio.set(this.blocks[i],i*128);
     }
@@ -35,19 +38,34 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
   let segment=new Segmenter();
   const queue=[];
   let processing=false,preparing=false;
+  // Capture stops immediately. Already captured utterances may finish locally
+  // for their original visit after the person walks away.
+  const work=new AbortController();
+  let voiceDetected=false;
+  function enqueue(audio){
+    if(!audio) return;
+    if(queue.length>=5){report('Busy · skipped a segment');return;}
+    queue.push(audio);
+    if(!processing) processQueue().catch(fail);
+  }
   signal.addEventListener('abort',()=>{
     clearTimeout(timeout);
     media?.getTracks().forEach(t=>t.stop());
     node?.disconnect();
     context?.close();
-    queue.length=segment.blocks.length=0;
+    if(signal.reason==='away' && !setup){
+      enqueue(segment.finish());
+    }else{
+      work.abort();
+      queue.length=segment.blocks.length=0;
+    }
   },{once:true});
 
   async function prepareSpeech(){
     preparing=true;
     report('Preparing local models…');
     await Promise.all([speaker.warm(),speech.warm()]);
-    signal.throwIfAborted();
+    work.signal.throwIfAborted();
     preparing=false;
     report('Listening');
   }
@@ -72,7 +90,7 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
 
   async function processQueue(){
     processing=true;
-    while(queue.length && !signal.aborted){
+    while(queue.length && !work.signal.aborted){
       const audio=queue.shift();
       if(setup){
         const vector=await checkSetup(audio);
@@ -86,12 +104,13 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
         await prepareSpeech();
         continue;
       }
-      const {accepted}=await speaker.run({audio,voice,others},signal);
+      if(!preparing) report('Checking voice…');
+      const {accepted}=await speaker.run({audio,voice,others},work.signal);
       if(!accepted){report('Other voice ignored');continue;}
-      if(!preparing) report('Listening');
-      const {text}=await speech.run({audio},signal);
-      await waitForFace();
-      signal.throwIfAborted();
+      report('Transcribing…');
+      const {text}=await speech.run({audio},work.signal);
+      work.signal.throwIfAborted();
+      if(!text?.trim()){report('No words detected · try again');continue;}
       remember(text);
     }
     processing=false;
@@ -118,15 +137,25 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
     node.port.onmessage=({data})=>{
       if(signal.aborted || (setup && processing)) return;
       if(!canCapture()){
-        if(!setup && segment.blocks.length) segment=new Segmenter();
+        if(!setup && segment.blocks.length){
+          enqueue(segment.finish());
+          voiceDetected=false;
+        }
         return;
       }
       const audio=segment.push(data,setup);
+      if(!setup && !processing && !preparing){
+        if(!voiceDetected && segment.active>=30){
+          voiceDetected=true;
+          report('Hearing speech…');
+        }
+        if(voiceDetected && !segment.blocks.length){
+          if(!audio) report('Try a longer phrase');
+          voiceDetected=false;
+        }
+      }
       if(setup && segment.blocks.length%12===0 && segment.active) report('Speak now',Math.min(segment.blocks.length/535,segment.active/175));
-      if(!audio) return;
-      if(queue.length>=2){report('Busy · skipped a segment');return;}
-      queue.push(audio);
-      if(!processing) processQueue().catch(fail);
+      enqueue(audio);
     };
     context.createMediaStreamSource(media).connect(node).connect(context.destination);
     if(setup){

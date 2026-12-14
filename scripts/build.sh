@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-mkdir -p public/static public/assets/whisper/onnx
+mkdir -p public/assets/minilm/onnx public/static public/assets/whisper/onnx
 cp static/memory.html public/index.html
 cp templates/index.html public/training.html
 cp templates/login.html public/
@@ -27,7 +27,13 @@ speaker=1068e4ac3a76bb9c769e6816ef30bf89363f6e966f1d938210cb8ed4038f8e93
 if ! echo "$speaker  speaker.onnx" | sha256sum --check --status 2>/dev/null; then
   curl -fsSL --retry 3 --max-time 180 'https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM/resolve/c5e01c6fcffcce160861e7e79782828320192b5c/voxceleb_CAM%2B%2B_LM.onnx' -o speaker.onnx &
 fi
-cd whisper
+cd minilm
+while read -r hash file; do
+  if ! echo "$hash  $file" | sha256sum --check --status 2>/dev/null; then
+    curl -fsSL --retry 3 --max-time 180 "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9/$file" -o "$file" &
+  fi
+done < ../../../scripts/minilm.sha256
+cd ../whisper
 manifest=../../../scripts/whisper.sha256
 while read -r hash file; do
   if ! echo "$hash  $file" | sha256sum --check --status 2>/dev/null; then
@@ -37,3 +43,4 @@ done < "$manifest"
 wait
 sha256sum -c "$manifest"
 echo "$speaker  ../speaker.onnx" | sha256sum -c -
+(cd ../minilm && sha256sum -c ../../../scripts/minilm.sha256)
