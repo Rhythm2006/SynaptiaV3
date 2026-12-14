@@ -1,4 +1,5 @@
-import {FaceContinuity,matchId} from './tracking.mjs';
+import {FaceScanner} from './face-scan.mjs';
+import {FaceContinuity,addView,faceMatches} from './tracking.mjs';
 import {AudioModel,warmVoice} from './audio-models.mjs';
 import {listen} from './listener.mjs';
 import {collectLines,selectCues} from './highlights.mjs';
@@ -11,8 +12,11 @@ let people=[],stream,models,run=0,front=true,box,side,face;
 let shown='',candidate='',hits=0,editing='',wasRunning=false;
 let listener,paused=false;
 const track=new FaceContinuity();
+let reference,views=[],scanner;
 let noticeTimer,gapTimer,pendingFace,settingUp=false;
-const present=()=>track.fresh(performance.now()) && !document.hidden && !stream?.getVideoTracks()[0]?.muted;
+const cameraActive=()=>!document.hidden && !!stream && !stream.getVideoTracks()[0].muted;
+const present=()=>cameraActive() && track.fresh(performance.now());
+const canBuffer=()=>cameraActive() && track.canBuffer(performance.now());
 function waitForFace(){
   if(present()) return Promise.resolve();
   return new Promise(resolve=>{pendingFace=resolve;});
@@ -68,7 +72,7 @@ function action(label='',fn=null){
   $('action').onclick=fn;
 }
 function report(msg,progress){
-  if(['Other voice ignored','Highlights saved','Try a longer phrase','No words detected · try again'].includes(msg)){
+  if(['Speech matched · see transcript','Other voice ignored','Highlights saved','Try a longer phrase','No words detected · try again'].includes(msg)){
     const active=listener;
     setTimeout(()=>{
       if(active && listener===active && $('state').textContent===msg) report('Listening');
@@ -156,7 +160,7 @@ function acceptSpeech(visit,text){
   const previous=recall(get(visit.personId),visit.id).now?.notes||[];
   const lines=collectLines(visit.lines.length?visit.lines:previous,text,previous);
   if(!lines.length || JSON.stringify(visit.lines)===JSON.stringify(lines)){
-    if(visible()) report('Listening');
+    if(visible()) report('Speech matched · see transcript');
     return;
   }
   visit.lines=lines;
@@ -166,7 +170,7 @@ function acceptSpeech(visit,text){
     if(!person || visit.revision!==revision || rank!==visit.ranking || !notes.length) return;
     const existing=recall(person,visit.id).now;
     if(JSON.stringify(existing?.notes)===JSON.stringify(notes)){
-      if(visible() && $('state').textContent==='Transcribing…') report('Listening');
+      if(visible() && $('state').textContent==='Transcribing…') report('Speech matched · see transcript');
       return;
     }
     const record={id:visit.id,at:visit.at,notes};
@@ -197,6 +201,7 @@ function silence(reason){
   settingUp=false;
   listener=null;
   $('mic').classList.remove('active');
+  $('live').style.removeProperty('--level');
   report('');
 }
 function clear(reason='away'){
@@ -213,6 +218,8 @@ function clear(reason='away'){
   $('captions').open=false;
   $('transcript').replaceChildren();
   track.reset();
+  reference=null;
+  views=[];
   resetGap();
   shown=candidate='';
   hits=0;
@@ -286,7 +293,7 @@ $('profile').onsubmit=e=>{
   if(!name || people.some(p=>p.name.toLowerCase()===name.toLowerCase())) return notice('Choose a distinct name.');
   if(shown!=='new'||!face||!present()) return notice('Wait for a clear face.');
   const id=crypto.randomUUID();
-  if(store([...people,{id,name,role:$('role').value.trim(),face,added:Date.now(),notes:[],visits:[]}])){
+  if(store([...people,{id,name,role:$('role').value.trim(),face:reference,views,added:Date.now(),notes:[],visits:[]}])){
     clear();
     welcome('Checking face…');
   }
@@ -331,11 +338,14 @@ function begin(id,setup){
   if(!$('transcript').children.length) $('transcript').textContent='Speech matching this voice will appear after a pause.';
   $('prompt').textContent=setup?'When “Speak now” appears, ask '+get(id).name+' to read alone. “It’s good to see you again. Let’s walk in the garden and talk about our day.”':'';
   listen({
-    signal,canCapture:present,waitForFace,voice:get(id).voice,others:people.filter(p=>p.id!==id && p.voice).map(p=>p.voice),
+    meter:rms=>{
+      if(current()) $('live').style.setProperty('--level',Math.min(1,Math.sqrt(rms*12)).toFixed(2));
+    },
+    signal,canCapture:present,canBuffer,waitForFace,voice:get(id).voice,others:people.filter(p=>p.id!==id && p.voice).map(p=>p.voice),
     report:(msg,n)=>{if(current()) report(msg,n);},fail,
     learn:voice=>{
       if(!current()) return;
-      if(!update(id,{voice})) return fail(Error('Voice was not saved.'));
+      if(!update(id,{voice,views:[...(get(id).views||[]),...views].slice(0,5)})) return fail(Error('Voice was not saved.'));
       settingUp=false;
       $('captions').hidden=false;
       $('prompt').textContent='';
@@ -355,12 +365,19 @@ function recognize(p){
   audioFor(p.id);
 }
 function classify(desc){
-  const matches=people.map(p=>({p,d:faceapi.euclideanDistance(p.face,desc)})).sort((a,b)=>a.d-b.d);
-  return matchId(matches,shown);
+  return faceMatches(people,desc,shown,views,faceapi.euclideanDistance);
 }
-function hold(other=''){
+function checkOrientation(result){
+  const desc=Array.from(result.descriptor);
+  const id=classify(desc);
+  if(id && id!=='new') return !shown || shown===id ? 'match' : 'conflict';
+  if(!id) return 'ambiguous';
+  if(shown==='new' && reference && faceapi.euclideanDistance(desc,reference)<=.49) return 'match';
+  return 'retry';
+}
+function hold(other='',ambiguous=false){
   const extended=settingUp || !$('profile').hidden;
-  if(track.gap(performance.now(),extended,other)) return false;
+  if(track.gap(performance.now(),extended,other,ambiguous)) return false;
   if(!gapTimer){
     gapTimer=setTimeout(()=>{
       if(track.missingAt===null) return;
@@ -383,11 +400,11 @@ function observe(faces){
   const result=faces[0];
   const desc=result && Array.from(result.descriptor);
   const id=result ? classify(desc) : '';
-  const changedUnknown=id==='new' && candidate==='new' && faceapi.euclideanDistance(desc,face)>.49;
+  const changedUnknown=id==='new' && candidate==='new' && faceapi.euclideanDistance(desc,reference)>.49;
   if(!id || changedUnknown || (candidate && id!==candidate)){
     // Retain the UI through a brief dropout, never the authorization to
     // process a new voice. Switch profiles only after repeated evidence.
-    if(shown && hold(changedUnknown?'different':id)) return;
+    if(shown && hold(changedUnknown?'different':id,!!result && !id)) return;
     if(candidate || shown) clear();
     if(!id) return welcome(result?'Move a little closer':'Looking for a face…');
   }
@@ -395,6 +412,8 @@ function observe(faces){
   track.accept(performance.now());
   if(!box || ($('profile').hidden && !settingUp)) box=result.detection.box;
   face=desc;
+  reference ||= get(id)?.face || desc;
+  if(result.detection.score>=.5) views=addView(views,reference,desc,faceapi.euclideanDistance);
   if(candidate!==id){
     candidate=id;
     hits=1;
@@ -423,11 +442,11 @@ async function scan(token){
       setTimeout(()=>scan(token),250);
       return;
     }
-    const faces=await faceapi.detectAllFaces(video,new faceapi.TinyFaceDetectorOptions({inputSize:416,scoreThreshold:shown ? .41 : .5}))
-      .withFaceLandmarks().withFaceDescriptors();
+    const started=performance.now();
+    const faces=await scanner.scan(video,!!shown,shown || people.length ? checkOrientation : null);
     if(token!==run) return;
     observe(camera.muted ? [] : faces);
-    setTimeout(()=>scan(token),210);
+    setTimeout(()=>scan(token),Math.max(65,320-(performance.now()-started)));
   }catch(e){
     if(token===run){console.warn(e);stop('Recognition paused','Try restarting the camera.');}
   }
@@ -437,7 +456,7 @@ function stop(title='Camera off',subtitle='Start the camera to recall someone’
   clear();
   recent.clear();
   stream?.getTracks().forEach(t=>t.stop());
-  stream=video.srcObject=null;
+  stream=video.srcObject=scanner=null;
   document.body.classList.remove('ready');
   control('camera',true,'Start camera');
   welcome(title,subtitle,true);
@@ -460,7 +479,9 @@ async function start(){
     document.body.classList.add('ready');
     welcome('Loading face recognition…');
     await (models ||= loadModels());
-    if(run===token) scan(token);
+    if(run!==token) return;
+    scanner=new FaceScanner();
+    scan(token);
   }catch(e){
     if(token!==run) return;
     models=null;

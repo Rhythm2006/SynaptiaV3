@@ -50,12 +50,10 @@ li+li{margin-top:10px}
 li:before{content:"";position:absolute;top:.55em;left:0;width:6px;height:6px;background:var(--mint);border-radius:50%}
 #live{border-top:1px solid #ffffff32;padding-top:14px;margin-top:18px;color:var(--muted);font-size:.95rem;gap:10px}
 .bars{display:flex;gap:3px;align-items:center;height:20px}
-.bars i{height:4px;width:3px;border-radius:4px;background:currentColor}
+.bars i{width:3px;border-radius:4px;background:currentColor;height:calc(4px + var(--level,0)*7px);transition:height .09s linear}
 .listening .bars{color:var(--mint)}
-.listening i{animation:wave .8s ease-in-out alternate infinite}
-.listening i:nth-child(2n){animation-delay:-.4s}
-.listening i:nth-child(3){animation-delay:-.7s}
-@keyframes wave{to{height:16px}}
+.bars i:nth-child(2n){height:calc(4px + var(--level,0)*12px)}
+.bars i:nth-child(3){height:calc(4px + var(--level,0)*17px)}
 .primary{background:#f6fbff;color:#172234;margin-top:18px;min-height:46px}
 .primary:hover{background:#d2fff1}
 #card>.primary,dialog form button{width:100%}

@@ -42,12 +42,12 @@
     <form id="profile" hidden>
       <label>What’s their name?<input id="person" maxlength="42" required autocomplete="off" placeholder="First name"></label>
       <label>How do you know them?<input id="role" maxlength="45" placeholder="e.g. My neighbor (optional)"></label>
-      <small>With their permission, save this face in this browser. Anyone using this profile can see saved memories.</small>
+      <small>With their permission, save a few face angles in this browser. Anyone using this profile can see saved memories.</small>
       <div class="row"><button type="button" id="cancel">Cancel</button><button class="primary">Save face</button></div>
     </form>
     <button class="primary" id="action" hidden></button>
     <div id="level" hidden><progress max="1" value="0"></progress></div>
-    <p id="tracking" role="status" hidden>Face out of view. Look back at the camera to resume.</p>
+    <p id="tracking" role="status" hidden>Checking face again…</p>
     <div id="live" role="status" hidden><span class="bars"><i></i><i></i><i></i><i></i><i></i></span><span id="state"></span></div>
     <details id="captions" hidden>
       <summary>Live transcript</summary>

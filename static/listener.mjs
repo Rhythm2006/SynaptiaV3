@@ -8,7 +8,8 @@ export class Segmenter {
   push(block,setup){
     let sum=0;
     for(const x of block) sum+=x*x;
-    const speech=Math.sqrt(sum/block.length)>(setup ? .009 : .005);
+    this.rms=Math.sqrt(sum/block.length);
+    const speech=this.rms>(setup ? .007 : .0035);
     // Enrollment compares two halves. Do not let a long pause consume a
     // whole half or complete the progress bar with mostly room noise.
     if(setup && !speech && (!this.active || this.silence>=20)) return;
@@ -17,7 +18,8 @@ export class Segmenter {
     else this.silence++;
     if(this.active<4 && this.blocks.length>32) this.blocks.shift();
     const n=this.blocks.length;
-    if(setup ? n<535 || this.active<175 : n<1250 && this.silence<100) return;
+    const pause=n>=450 ? 60 : 100;
+    if(setup ? n<535 || this.active<175 : n<1250 && this.silence<pause) return;
     return this.finish(setup);
   }
   finish(setup=false){
@@ -32,11 +34,39 @@ export class Segmenter {
   }
 }
 
-export function listen({voice,others,signal,report,learn,remember,fail,canCapture,waitForFace}){
+// A temporary gap belongs to this listener only. No provisional audio goes
+// to either model unless the same face returns before the deadline.
+export class SpeechGap {
+  pending=[];
+  blocked=false;
+  hold(block,allowed,now=performance.now()){
+    if(!this.pending.length) this.started=now;
+    if(this.blocked || !allowed || this.pending.length>=225 || now-this.started>=1800){
+      this.blocked=true;
+      this.discard();
+      return false;
+    }
+    this.pending.push(block);
+    return true;
+  }
+  resume(consume,now=performance.now()){
+    const expired=this.pending.length>0 && now-this.started>=1800;
+    if(!expired) for(const block of this.pending) consume(block);
+    this.discard();
+    this.blocked=false;
+    return !expired;
+  }
+  discard(){this.pending.length=0;}
+}
+
+export function listen({voice,others,signal,report,learn,remember,fail,canCapture,waitForFace,
+  canBuffer=()=>false,meter=()=>{}}){
   let media,context,node,timeout;
   let setup=!voice;
   let segment=new Segmenter();
   const queue=[];
+  const gap=new SpeechGap();
+  let peak=0,blocks=0,quiet=0;
   let processing=false,preparing=false;
   // Capture stops immediately. Already captured utterances may finish locally
   // for their original visit after the person walks away.
@@ -50,6 +80,7 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
   }
   signal.addEventListener('abort',()=>{
     clearTimeout(timeout);
+    gap.discard();
     media?.getTracks().forEach(t=>t.stop());
     node?.disconnect();
     context?.close();
@@ -63,11 +94,11 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
 
   async function prepareSpeech(){
     preparing=true;
-    report('Preparing local models…');
+    report('Preparing models · mic active');
     await Promise.all([speaker.warm(),speech.warm()]);
     work.signal.throwIfAborted();
     preparing=false;
-    report('Listening');
+    if(!processing) report('Listening');
   }
 
   async function checkSetup(audio){
@@ -102,6 +133,7 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
         setup=false;
         segment=new Segmenter();
         await prepareSpeech();
+        if(!queue.length) report('Listening');
         continue;
       }
       if(!preparing) report('Checking voice…');
@@ -131,19 +163,23 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
       if(signal.aborted) return;
       if(context.state!=='running') throw Error('Tap to enable listening.');
     }
+    context.onstatechange=()=>{
+      if(!signal.aborted && ['interrupted','suspended'].includes(context.state))
+        fail(Error('Microphone paused. Tap to resume.'));
+    };
     await context.audioWorklet.addModule('/static/capture.js');
     if(signal.aborted) return;
     node=new AudioWorkletNode(context,'capture');
-    node.port.onmessage=({data})=>{
-      if(signal.aborted || (setup && processing)) return;
-      if(!canCapture()){
-        if(!setup && segment.blocks.length){
-          enqueue(segment.finish());
-          voiceDetected=false;
-        }
-        return;
-      }
+    node.onprocessorerror=()=>fail(Error('Microphone interrupted. Tap to resume.'));
+    const consume=data=>{
       const audio=segment.push(data,setup);
+      peak=Math.max(peak,segment.rms);
+      if(++blocks>=12){
+        meter(peak);
+        quiet=peak<.001 ? quiet+1 : 0;
+        peak=blocks=0;
+        if(quiet===90 && !setup && !preparing && !processing) report('Mic is quiet · check microphone');
+      }
       if(!setup && !processing && !preparing){
         if(!voiceDetected && segment.active>=30){
           voiceDetected=true;
@@ -156,6 +192,24 @@ export function listen({voice,others,signal,report,learn,remember,fail,canCaptur
       }
       if(setup && segment.blocks.length%12===0 && segment.active) report('Speak now',Math.min(segment.blocks.length/535,segment.active/175));
       enqueue(audio);
+    };
+    node.port.onmessage=({data})=>{
+      if(signal.aborted || (setup && processing)) return;
+      if(!canCapture()){
+        if(setup) return;
+        if(gap.hold(data,canBuffer())) return;
+        if(segment.blocks.length){
+          enqueue(segment.finish());
+          voiceDetected=false;
+          meter(0);
+        }
+        return;
+      }
+      if((gap.pending.length || gap.blocked) && !gap.resume(consume)){
+        enqueue(segment.finish());
+        voiceDetected=false;
+      }
+      consume(data);
     };
     context.createMediaStreamSource(media).connect(node).connect(context.destination);
     if(setup){
