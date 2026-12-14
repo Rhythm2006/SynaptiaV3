@@ -133,7 +133,11 @@ def apply_cors(response):
 
 @app.route("/")
 def index():
-    """Serve the main web interface"""
+    return send_from_directory(app.static_folder, "memory.html")
+
+
+@app.route("/training.html")
+def training():
     return render_template("index.html")
 
 

@@ -1,23 +1,32 @@
 #!/usr/bin/env bash
-# Build a single same-origin app. Never copy user profiles or runtime data.
 set -euo pipefail
 mkdir -p public/static public/assets/whisper/onnx
-cp templates/{index,login}.html public/
+cp static/memory.html public/index.html
+cp templates/index.html public/training.html
+cp templates/login.html public/
 cp static/*.{js,css,html,mjs} static/glen.jpg public/static/
 cp -R SynaptiaV2-main/frontend/public/models/face-api public/assets/
+cp scripts/*.LICENSE public/assets/
 cd public/assets
 package() {
-  local name=$1 digest=$2
+  local name=$1 digest=$2 file temp
   shift 2
-  local file
-  file=$(npm pack --ignore-scripts --silent "$name")
-  echo "$digest  $file" | sha256sum -c -
-  tar xzf "$file" --strip-components=2 "$@"
-  tar xOf "$file" package/LICENSE > "${name##*/}.LICENSE"
-  mv "$file" "$(mktemp)"
+  temp=$(mktemp -d)
+  file=$(npm pack --pack-destination "$temp" --ignore-scripts --silent "$name")
+  echo "$digest  $temp/$file" | sha256sum -c -
+  tar xzf "$temp/$file" --strip-components=2 "$@"
+  if tar tzf "$temp/$file" | grep -x 'package/LICENSE' >/dev/null; then
+    tar xOf "$temp/$file" package/LICENSE > "${name##*/}.LICENSE"
+  fi
 }
-package face-api.js@0.22.2 db4d2c5d08957cf761b092de2df733ab4c8ad7d4d4e8906b7c6924a6ed0604dd package/dist/face-api.min.js
+package @vladmandic/face-api@1.7.15 0d77fffeef362ef9c0939cf6c567f3a2e8e177f114fa257a3270cbd2e509b031 package/dist/face-api.js
+package @tensorflow/tfjs-backend-wasm@4.22.0 5cd6f5e18657c12fb94f4ec3dcef485c8c1a9ca39f3ef1d261c1cb13c1a231c3 package/dist/tfjs-backend-wasm{,-simd,-threaded-simd}.wasm
+package onnxruntime-web@1.14.0 2ec8e5ccc6c0e515362320d105ab85bea5398a5de1eb5ca331260df0420215b2 package/dist/ort.wasm.min.js
 package @xenova/transformers@2.17.2 3961b6bfe33867548e63955e610101c437179d6eac2aaea4ed81b5e6dc4443e5 package/dist/{transformers.min.js,ort-wasm-simd.wasm,ort-wasm.wasm}
+speaker=1068e4ac3a76bb9c769e6816ef30bf89363f6e966f1d938210cb8ed4038f8e93
+if ! echo "$speaker  speaker.onnx" | sha256sum --check --status 2>/dev/null; then
+  curl -fsSL --retry 3 --max-time 180 'https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM/resolve/c5e01c6fcffcce160861e7e79782828320192b5c/voxceleb_CAM%2B%2B_LM.onnx' -o speaker.onnx &
+fi
 cd whisper
 manifest=../../../scripts/whisper.sha256
 while read -r hash file; do
@@ -27,3 +36,4 @@ while read -r hash file; do
 done < "$manifest"
 wait
 sha256sum -c "$manifest"
+echo "$speaker  ../speaker.onnx" | sha256sum -c -

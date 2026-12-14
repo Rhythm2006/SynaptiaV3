@@ -99,9 +99,9 @@ function toggleTheme() {
    NAVIGATION
    ============================================ */
 function navigateTo(page) {
-  const prevPage = State.currentPage;
-  if (prevPage === 'v2' && page !== 'v2') {
-    $('#v2AppFrame').removeAttribute('src');
+  if (page === 'v2') {
+    location.assign('/');
+    return;
   }
 
   // Hide all pages
@@ -119,7 +119,7 @@ function navigateTo(page) {
   
   if (page === 'stats') renderStatsPage();
   if (page === 'chat') updatePuzzleContextBadge();
-  if (page === 'v2') initV2Page();
+
   
   window.scrollTo(0, 0);
 }
@@ -1042,7 +1042,7 @@ renderHistory();
 updateNavStats();
 updateAchievements();
 updateDisciplinePanel('riddle'); // pre-populate neuroscience panel
-navigateTo('home');
+navigateTo(location.hash === '#exercises' ? 'puzzle' : 'home');
 
 // Fetch and update active AI models implicitly
 async function updateActiveModels() {
@@ -1806,17 +1806,3 @@ window.navigateTo = (function(prev) {
     heroVisual.style.transform  = `translateY(-50%) translate(${dx * -10}px, ${dy * -6}px)`;
   });
 })();
-
-/* ============================================================
-   SYNAPTIA V2 — LIVE PORTAL CONTROLLER
-   Same-origin camera and speech tools
-   ============================================================ */
-
-function initV2Page() {
-  const frame = $('#v2AppFrame');
-  if (frame && (!frame.src || frame.src === 'about:blank' || frame.src === window.location.href)) {
-    frame.src = frame.dataset.src;
-  }
-}
-
-window.initV2Page = initV2Page;

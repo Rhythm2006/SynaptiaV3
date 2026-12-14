@@ -30,3 +30,37 @@ test('highlights prioritize plans, remove repeats and cap length', () => {
   assert.ok(lines.includes('Call me tomorrow.'));
   assert.ok(lines.every(s=>s.split(/\s+/).length<=25));
 });
+
+import {refreshNotes} from '../static/highlights.mjs';
+import {voiceMatches} from '../static/voice.mjs';
+import {Segmenter} from '../static/listener.mjs';
+
+test('automatic notes retain plans across chatter, duplicates and uncertain speech',()=>{
+  const original=['Meet at the station on Friday','Lives in Brighton'];
+  for(const transcript of ['Hello there. How are you?', "We'll meet at the station on Friday.",
+    'I think we might meet tomorrow.', 'Okay thanks for watching!', 'Please bring my medicine if you can.',
+    'Visit us at', 'Can we meet next year?', 'I like this song.', 'I like '+ 'very '.repeat(16)+'long sentences.']){
+    assert.strictEqual(refreshNotes(original,transcript),original,transcript);
+  }
+  assert.deepEqual(refreshNotes(original,"Well, we'll meet on Saturday. Then send a letter."),
+    ['Meet on Saturday','Lives in Brighton']);
+  assert.deepEqual(refreshNotes([], "I live in Brighton. I work at the museum. How are you?"),
+    ['Lives in Brighton','Works at the museum']);
+});
+test('different or ambiguous voices never pass the voice gate',()=>{
+  assert.ok(voiceMatches([1,0],[1,0]));
+  assert.ok(!voiceMatches([0,1],[1,0]));
+  assert.ok(!voiceMatches([1,0],[1,0],[[.96,.28]]));
+  assert.ok(!voiceMatches([1,0],null));
+  assert.ok(!voiceMatches([NaN,0],[1,0]));
+});
+test('silence and short sounds fail closed, and a pause ends an utterance',()=>{
+  const segment = new Segmenter();
+  const push=(count,x)=>Array.from({length:count},()=>segment.push(new Float32Array(128).fill(x),false)).filter(Boolean);
+  assert.equal(push(600,0).length,0);
+  push(30,.1);
+  assert.equal(push(100,0).length,0);
+  assert.equal(push(250,.1).length,0);
+  assert.equal(push(100,0).length,1);
+  assert.equal(push(250,0).length,0);
+});

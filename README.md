@@ -5,11 +5,13 @@
 ## Use the deployed version
 
 - **Exercises** works as a guest. Choose a discipline and level, generate a challenge, request clues and check your answer. The default uses local questions. After three completed exercises at one level, three wins raise the difficulty and two skips lower it. Optional online generation falls back to local questions. Open-ended companion chat needs a working Groq key on the server.
-- **Vision & Memory** runs on this device. With permission, start the camera, frame one face, enter a distinct name and save. The browser downloads about 8 MB for face recognition. Return with the same browser profile and site address to see the saved card. A possible match can be wrong. Always check the name.
-- **Record speech** downloads quantized Whisper Tiny English on first use (around 52 MB including WebAssembly). Wait for recording to start and speak for up to 25 seconds. Stop, review the draft, then save up to three highlights. Record again to append another segment before saving. Typed notes work without a microphone. Extractive summarization selects original sentences prioritizing dates and plans. No speaker verification is performed. Only record with permission, in a quiet setting.
-- **Forget person** removes a face descriptor and notes. These records are stored unencrypted in browser local storage, separate from Firebase sign-in. Anyone with access to that browser profile can view them. Clearing site data erases them. Audio stays in memory. Avoid shared devices and sensitive information.
+- **Camera** opens on arrival. Allow the camera, frame one person and choose **Add person** for an unrecognized face. Enter a name and optionally a relationship. Only save someone with their permission.
+- **Set up voice** once per person, including people saved in previous versions. In a quiet room let that person speak alone for six seconds when prompted. Voice setup enables automatic listening for that person. Allow microphone access when prompted. A browser that blocks autoplay may need one tap to enable listening.
+- **Automatic notes** appear after a stable face match and a speaker check. The browser downloads about 10 MB for the camera and roughly 82 MB more for speech on first use. English speech is divided at pauses or after ten seconds. The app skips brief, low-volume and uncertain segments. Whisper Tiny transcribes accepted speech locally. Rules select short reminders such as plans and personal details. Two cues fit on the card. Chatter, repeats and many other statements are deliberately ignored.
+- **Controls** toggle automatic notes, pause the camera and switch between front and rear cameras. Leaving the camera view stops recording. **People** pauses capture while you edit reminders or relationships, remove a voice, or forget someone. Correct mistakes here. The camera resumes when you close People if it was running before.
+- **Privacy**. Face and voice embeddings, names, relationships and reminders are kept unencrypted in this browser profile, separate from Firebase. No recordings or full transcripts are persisted by the app. Clearing site data erases profiles. Anyone using this browser profile can access them. Avoid shared devices and sensitive information.
 
-This is a personal memory aid. Recognition, transcription and highlights can be incorrect. Do not rely on it for medical decisions, identity verification or emergencies.
+Overlapping speech, similar voices, noisy rooms, impersonation or a false face match can still cause mistakes. This personal memory aid is not suitable for medical decisions, identity verification or emergencies.
 
 ## Run locally
 
@@ -27,10 +29,11 @@ Visit http://localhost:5002. The build retrieves pinned face-api.js and Transfor
 
 ## Deployment
 
-Vercel builds from the repository root using `vercel.json`. Use HTTPS for camera and microphone permissions. Check the root page, `/api/health`, `/static/memory.html`, `/assets/face-api.min.js` and `/assets/whisper/config.json`. A successful build alone does not verify model delivery.
+Vercel builds from the repository root using `vercel.json`. Use HTTPS for camera and microphone permissions. Check the root page, `/api/health`, `/static/memory.html`, `/assets/face-api.js`, `/assets/speaker.onnx` and `/assets/whisper/config.json`. A successful build alone does not verify model delivery.
 
 ## Model sources
 
-- [face-api.js](https://github.com/justadudewhohacks/face-api.js) supplies the face detector, landmarks and recognition API. The model weights are reused from the original frontend.
+- [Face-API](https://github.com/vladmandic/face-api) supplies the face detector, landmarks and recognition API. The model weights are reused from the original frontend.
+- [WeSpeaker CAM++](https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM) supplies speaker embeddings using ONNX Runtime Web. The thresholds are conservative heuristics, not a clinical validation.
 - [Transformers.js](https://github.com/huggingface/transformers.js) and [Whisper Tiny English](https://huggingface.co/Xenova/whisper-tiny.en) supply local speech recognition.
-- The [previous architecture notes](LEGACY_ARCHITECTURE.md) describe the separate experimental stack, including features such as speaker verification and smart glasses that the deployed browser app does not provide.
+- The [previous architecture notes](LEGACY_ARCHITECTURE.md) describe the separate experimental stack, including features such as smart glasses that the deployed browser app does not provide.

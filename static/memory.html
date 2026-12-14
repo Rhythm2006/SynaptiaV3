@@ -2,65 +2,68 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vision &amp; Memory · Synaptia</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#101024;color:#fcfbff;font:16px/1.5 Inter,system-ui,sans-serif;color-scheme:dark}
-main{max-width:1320px;margin:auto;padding:clamp(14px,2vw,30px);display:grid;grid-template-columns:1.2fr 1fr;gap:22px}
-section{min-width:0}
-header,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-header{justify-content:space-between;margin-bottom:12px}
-h1,h2,p{margin:0 0 10px} h1{font-size:1.35rem;margin:0}h2{font-size:1.1rem}
-p,small{color:#c8c6df;font-size:.92rem}strong{color:#9df2d9}
-.stage{position:relative;background:radial-gradient(ellipse,#34325a,#141427);border-radius:18px;overflow:hidden;margin:14px 0;aspect-ratio:4/3}
-video{width:100%;height:100%;object-fit:contain;transform:scaleX(-1)}
-#guide{position:absolute;inset:14% 30%;border:2px dashed #cebcff77;border-radius:50%}
-#status{position:absolute;bottom:12px;left:12px;right:12px;background:#100e24dd;padding:12px;border-radius:12px;overflow-wrap:anywhere}
-.panel{background:#1d1c37;border:1px solid #39385b;padding:18px;border-radius:18px;margin-bottom:14px}
-button,input,textarea,select{border-radius:10px;padding:11px 13px;font:inherit;border:1px solid #555076;background:#15152d;color:inherit;max-width:100%}
-input,select{min-width:110px;flex:1}
-button{background:#bdaaff;color:#1a1338;border:0;font-weight:600;cursor:pointer}
-button.alt{background:#383453;color:white}button:hover{filter:brightness(1.13)}button:disabled{opacity:.55;cursor:default}
-textarea{width:100%;resize:vertical;margin:10px 0}
-ul{padding-left:20px;margin:10px 0;overflow-wrap:anywhere}li::marker{color:#86f4d0}
-.row+p,.row+small{display:block;margin-top:10px}#speech{color:#c3b1fc}
-@media(max-width:800px){main{grid-template-columns:1fr;gap:0}.stage{max-height:45vh;margin:auto auto 12px}.panel{padding:14px}}
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#131b27">
+<title>Synaptia · Memory camera</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/camera.css">
+<script defer src="/assets/face-api.js"></script>
+<script type="module" src="/static/memory.mjs"></script>
 </head>
 <body>
+<video id="video" autoplay muted playsinline aria-label="Live camera"></video>
+<div class="shade"></div>
+<header>
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><g transform="translate(16 16)"><ellipse rx="7" ry="14"/><ellipse rx="7" ry="14" transform="rotate(60)"/><ellipse rx="7" ry="14" transform="rotate(120)"/></g></svg>Synaptia</div>
+  <nav class="glass">
+    <button id="people"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20c0-7 14-7 14 0m0-16a4 4 0 0 1 0 8m2 3q4 1 4 5"/></svg>People</button>
+    <a href="/training.html#exercises"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Exercises</a>
+  </nav>
+</header>
 <main>
-<section>
-<header><h1>Face recognition</h1><button id="camera">Start camera</button></header>
-<div class="stage">
-<video autoplay playsinline muted></video><div id="guide"></div>
-<div id="status" role="status">Center one face in the frame to begin.</div>
-</div>
-<div class="panel">
-<h2>Remember someone</h2>
-<div class="row"><input id="name" placeholder="Name or nickname" aria-label="Name or nickname" maxlength="50"><button id="enroll" disabled>Save face</button></div>
-<p id="notice" role="status">Use only with permission. Face data and saved notes stay in this browser. Anyone using this browser profile can view them.</p>
-</div>
-</section>
-<section>
-<div class="panel">
-<header><h2>Memory card</h2><button class="alt" id="forget" disabled>Forget person</button></header>
-<div class="row"><select id="people" aria-label="Choose saved person"></select></div>
-<ul id="notes"></ul>
-<p id="when"></p>
-</div>
-<div class="panel">
-<h2>Conversation highlights</h2>
-<p>Record a short English message with consent or type a note. Check the person and wording before saving. Speech may include bystanders.</p>
-<div class="row"><button id="record">Record speech</button><button class="alt" id="clear">Clear draft</button></div>
-<small id="speech" role="status">First use downloads about 52 MB for on-device transcription. No audio is uploaded.</small>
-<textarea id="draft" rows="4" maxlength="6000" placeholder="For example, Maya is visiting on Friday. We’ll meet at the station at three." aria-label="Conversation draft"></textarea>
-<strong>Suggested highlights</strong>
-<ul id="preview"></ul>
-<button id="save" disabled>Save highlights</button>
-<p id="message" role="status">You can preview highlights without a camera.</p>
-</div>
-</section>
+  <section id="welcome">
+    <svg viewBox="0 0 80 80" aria-hidden="true"><path d="M7 26V15q0-8 8-8h11m28 0h11q8 0 8 8v11m0 28v11q0 8-8 8H54m-28 0H15q-8 0-8-8V54M26 30v6m28-6v6m-14-6v13l-4 2m-9 7q13 12 26 0"/></svg>
+    <h1 id="title">Opening camera…</h1>
+    <p id="subtitle">Allow camera access to recognize someone on this device.</p>
+    <button class="primary" id="retry" hidden>Start camera</button>
+  </section>
+  <section class="glass" id="card" hidden aria-labelledby="name">
+    <div class="eyebrow"><span class="dot"></span><span id="kind">New face</span></div>
+    <h1 id="name"></h1><p id="relation"></p>
+    <ul id="notes" aria-live="polite"></ul>
+    <p id="prompt"></p>
+    <form id="profile" hidden>
+      <label>What’s their name?<input id="person" maxlength="42" required autocomplete="off" placeholder="First name"></label>
+      <label>How do you know them?<input id="role" maxlength="45" placeholder="e.g. My neighbor (optional)"></label>
+      <small>With their permission, save this face in this browser. Anyone using this profile can see saved memories.</small>
+      <div class="row"><button type="button" id="cancel">Cancel</button><button class="primary">Save face</button></div>
+    </form>
+    <button class="primary" id="action" hidden></button>
+    <div id="level" hidden><progress max="1" value="0"></progress></div>
+    <div id="live" role="status" hidden><span class="bars"><i></i><i></i><i></i><i></i><i></i></span><span id="state"></span></div>
+  </section>
 </main>
-<script type="module" src="memory.mjs"></script>
-</body></html>
+<footer>
+  <p id="notice" role="status"></p>
+  <div id="controls" class="glass">
+    <button id="mic" title="Pause automatic memories" aria-label="Pause automatic memories"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3M9 22h6"/><path class="slash" d="M2 2l20 20"/></svg></button>
+    <button id="camera" aria-label="Stop camera" title="Stop camera"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="M16 10l6-4v12l-6-4"/><path class="slash" d="M2 2l20 20"/></svg></button>
+    <button id="flip" aria-label="Switch camera" title="Switch camera"><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6"/></svg></button>
+  </div>
+</footer>
+<dialog id="library" class="glass">
+  <div class="row"><h1>People</h1><button id="close" aria-label="Close">✕</button></div>
+  <p>Saved in this browser only. Camera and microphone paused.</p>
+  <div id="entries"></div>
+  <form id="edit" hidden>
+    <label>Relationship<input id="editRole" maxlength="45"></label>
+    <label>Highlights · one per line<textarea id="editNotes" rows="4" maxlength="400"></textarea></label>
+    <small>Up to two short reminders. Edit or remove anything inaccurate.</small>
+    <button class="primary">Save changes</button>
+    <button type="button" id="voiceReset">Remove voice &amp; stop automatic notes</button>
+    <button type="button" id="forget">Forget person</button>
+  </form>
+  <small>Voice and face matches can be wrong. Use only with consent. Avoid relying on these reminders for safety or medical decisions.</small>
+</dialog>
+</body>
+</html>

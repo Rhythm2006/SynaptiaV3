@@ -37,7 +37,7 @@
                 <button class="nav-link active" onclick="navigateTo('home')" data-page="home">Home</button>
                 <button class="nav-link" onclick="navigateTo('puzzle')" data-page="puzzle">Exercises</button>
                 <button class="nav-link" onclick="navigateTo('chat')" data-page="chat">Companion</button>
-                <button class="nav-link" onclick="navigateTo('v2')" data-page="v2">Vision &amp; Memory</button>
+                <button class="nav-link" onclick="navigateTo('v2')" data-page="v2">Camera</button>
                 <button class="nav-link" onclick="navigateTo('stats')" data-page="stats">Progress</button>
             </div>
             <div class="navbar-right">
@@ -104,7 +104,7 @@
         <button class="mobile-link" onclick="navigateTo('home'); closeMobileMenu()">Home</button>
         <button class="mobile-link" onclick="navigateTo('puzzle'); closeMobileMenu()">Exercises</button>
         <button class="mobile-link" onclick="navigateTo('chat'); closeMobileMenu()">Companion</button>
-        <button class="mobile-link" onclick="navigateTo('v2'); closeMobileMenu()">Vision & Memory</button>
+        <button class="mobile-link" onclick="navigateTo('v2'); closeMobileMenu()">Camera</button>
         <button class="mobile-link" onclick="navigateTo('stats'); closeMobileMenu()">Progress</button>
     </div>
 
@@ -143,7 +143,7 @@
                             </svg>
                         </button>
                         <button class="btn btn-ghost btn-v2-glow" onclick="navigateTo('v2')">
-                            <span>Vision & Memory</span>
+                            <span>Camera</span>
                             <span class="badge-v2-pill">Local</span>
                         </button>
                         <button class="btn btn-ghost" onclick="navigateTo('chat')">
@@ -1062,35 +1062,7 @@
             </div>
         </div>
 
-        <!-- ════ SYNAPTIA V2 PORTAL ════ -->
-        <div class="page page-v2" id="page-v2">
-            <div class="v2-portal-container">
-                <div class="v2-portal-header">
-                    <div class="v2-portal-title-group">
-                        <div class="v2-pill-tag">
-                            <span class="v2-pulse-dot"></span>
-                            <span>ON THIS DEVICE</span>
-                        </div>
-                        <h2 class="v2-portal-title">Vision &amp; Memory</h2>
-                        <p class="v2-portal-sub">Recall a person’s saved highlights or capture a new conversation.</p>
-                    </div>
-                    <div class="v2-portal-actions">
-                        <a href="/static/memory.html" target="_blank" rel="noopener noreferrer" class="btn btn-hero btn-sm">
-                            <span>Open in new tab</span>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                                <polyline points="15 3 21 3 21 9"/>
-                                <line x1="10" y1="14" x2="21" y2="3"/>
-                            </svg>
-                        </a>
-                    </div>
-                </div>
-
-                <div class="v2-frame-wrapper glass-panel">
-                    <iframe id="v2AppFrame" data-src="/static/memory.html" class="v2-app-frame" allow="camera; microphone; autoplay" title="Vision and Memory"></iframe>
-                </div>
-            </div>
-        </div>
+    </div>
 
     <!-- Solution Modal -->
     <div id="solutionModal" class="modal-overlay hidden" onclick="handleModalOverlayClick(event)">
