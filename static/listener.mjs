@@ -30,12 +30,15 @@ export class Segmenter {
     let sum=0;
     for(const x of block) sum+=x*x;
     const speech=Math.sqrt(sum/block.length)>.009;
+    // Enrollment compares two halves. Do not let a long pause consume a
+    // whole half or complete the progress bar with mostly room noise.
+    if(setup && !speech && (!this.active || this.silence>=20)) return;
     this.blocks.push(block);
     if(speech){ this.active++; this.silence=0; }
     else this.silence++;
     if(this.active<4 && this.blocks.length>32) this.blocks.shift();
     const n=this.blocks.length;
-    if(setup ? n<750 && (this.silence<170 || n<500) : n<1250 && this.silence<100) return;
+    if(setup ? n<535 || this.active<175 : n<1250 && this.silence<100) return;
     const end=n-Math.max(0,this.silence-18);
     let audio;
     if(end>=(setup?480:185) && this.active>=(setup?160:55)){
@@ -63,6 +66,12 @@ export function listen({voice,others,signal,report,learn,remember,fail}){
   async function start(){
     context=new AudioContext({sampleRate:16000});
     context.resume().catch(()=>{});
+    const speaker=engine('/static/speaker.js',signal,voice,others);
+    if(setup){
+      report('Loading voice model…');
+      await speaker();
+      if(signal.aborted) return;
+    }
     report('Allow microphone access');
     media=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true}});
     if(signal.aborted) return media.getTracks().forEach(t=>t.stop());
@@ -72,14 +81,13 @@ export function listen({voice,others,signal,report,learn,remember,fail}){
       if(signal.aborted) return;
       if(context.state!=='running') throw Error('Tap to enable listening.');
     }
-    report(setup?'Loading voice model…':'Preparing local models…');
-    const speaker=engine('/static/speaker.js',signal,voice,others);
+    if(!setup) report('Preparing local models…');
     const speech=setup?null:engine('/static/speech.js',signal);
     // Buffer at most two local utterances during a cold model download.
-    const ready=Promise.all([speaker(),speech?.()]);
+    const ready=setup?Promise.resolve():Promise.all([speaker(),speech()]);
     ready.catch(fail);
     await context.audioWorklet.addModule('/static/capture.js');
-    if(setup) await ready;
+
     if(signal.aborted) return;
     async function processQueue(){
       processing=true;
@@ -106,7 +114,7 @@ export function listen({voice,others,signal,report,learn,remember,fail}){
     node.port.onmessage=({data})=>{
       if(signal.aborted || (setup && processing)) return;
       const audio=segment.push(data,setup);
-      if(setup && segment.blocks.length%12===0) report('Speak now',segment.blocks.length/750);
+      if(setup && segment.blocks.length%12===0 && segment.active) report('Speak now',Math.min(segment.blocks.length/535,segment.active/175));
       if(!audio) return;
       if(queue.length>=2){report('Busy · skipped a segment');return;}
       queue.push(audio);

@@ -64,3 +64,12 @@ test('silence and short sounds fail closed, and a pause ends an utterance',()=>{
   assert.equal(push(100,0).length,1);
   assert.equal(push(250,0).length,0);
 });
+
+test('voice enrollment ignores a long gap and waits for both halves',()=>{
+  const segment=new Segmenter();
+  const send=(n,x)=>Array.from({length:n},()=>segment.push(new Float32Array(128).fill(x),true)).filter(Boolean);
+  assert.equal(send(1000,0).length,0);
+  assert.equal(send(270,.1).length,0);
+  assert.equal(send(500,0).length,0);
+  assert.equal(send(260,.1).length,1);
+});
