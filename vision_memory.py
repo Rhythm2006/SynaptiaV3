@@ -91,7 +91,7 @@ class VisionMemoryEngine:
         self.groq_api_key = groq_api_key or os.getenv("GROQ_API_KEY", "")
 
         # Storage path for persistent profiles
-        primary_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "data")
+        primary_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "instance", "data")
         try:
             os.makedirs(primary_dir, exist_ok=True)
             self.storage_path = os.path.join(primary_dir, "vision_profiles.json")

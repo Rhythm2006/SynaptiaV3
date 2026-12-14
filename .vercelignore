@@ -1,5 +1,8 @@
 # Submodules & heavy nested directories
-SynaptiaV2-main/
+SynaptiaV2-main/*
+!SynaptiaV2-main/frontend/
+SynaptiaV2-main/frontend/*
+!SynaptiaV2-main/frontend/public/
 node_modules/
 package.json
 package-lock.json
@@ -41,3 +44,6 @@ Thumbs.db
 
 # Documentation
 *.md
+
+/public/
+static/data/

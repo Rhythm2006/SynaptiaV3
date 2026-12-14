@@ -37,7 +37,7 @@
                 <button class="nav-link active" onclick="navigateTo('home')" data-page="home">Home</button>
                 <button class="nav-link" onclick="navigateTo('puzzle')" data-page="puzzle">Exercises</button>
                 <button class="nav-link" onclick="navigateTo('chat')" data-page="chat">Companion</button>
-                <button class="nav-link" onclick="navigateTo('v2')" data-page="v2">Synaptia V2 <span class="v2-nav-badge">V2</span></button>
+                <button class="nav-link" onclick="navigateTo('v2')" data-page="v2">Vision &amp; Memory</button>
                 <button class="nav-link" onclick="navigateTo('stats')" data-page="stats">Progress</button>
             </div>
             <div class="navbar-right">
@@ -83,6 +83,7 @@
                     <div id="navUserAvatar" class="nav-user-avatar">?</div>
                     <span id="navUserName" class="nav-user-name">User</span>
                 </div>
+                <a id="loginLink" href="/login">Sign in</a>
                 <button id="logoutBtn" class="btn-logout" title="Sign out" aria-label="Sign out" style="display:none" onclick="handleLogout()">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -103,7 +104,7 @@
         <button class="mobile-link" onclick="navigateTo('home'); closeMobileMenu()">Home</button>
         <button class="mobile-link" onclick="navigateTo('puzzle'); closeMobileMenu()">Exercises</button>
         <button class="mobile-link" onclick="navigateTo('chat'); closeMobileMenu()">Companion</button>
-        <button class="mobile-link" onclick="navigateTo('v2'); closeMobileMenu()">Vision & Memory (V2)</button>
+        <button class="mobile-link" onclick="navigateTo('v2'); closeMobileMenu()">Vision & Memory</button>
         <button class="mobile-link" onclick="navigateTo('stats'); closeMobileMenu()">Progress</button>
     </div>
 
@@ -143,7 +144,7 @@
                         </button>
                         <button class="btn btn-ghost btn-v2-glow" onclick="navigateTo('v2')">
                             <span>Vision & Memory</span>
-                            <span class="badge-v2-pill">V2</span>
+                            <span class="badge-v2-pill">Local</span>
                         </button>
                         <button class="btn btn-ghost" onclick="navigateTo('chat')">
                             Talk to Companion
@@ -351,7 +352,7 @@
                         </div>
                     </div>
                     <div class="feature-card feature-card-v2" onclick="navigateTo('v2')">
-                        <div class="v2-card-badge">NEW IN V2</div>
+                        <div class="v2-card-badge">ON DEVICE</div>
                         <div class="feature-icon-wrap v2-icon-wrap">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                 stroke-width="1.8">
@@ -360,9 +361,9 @@
                             </svg>
                         </div>
                         <h3>Multimodal Perception & Memory</h3>
-                        <p>Real-time face detection, identity context cards, conversational speech summarization, and futuristic Ray-Ban HUD smart glass overlay mode.</p>
+                        <p>Recognize saved faces, transcribe speech on your device and recall short conversation highlights.</p>
                         <div class="feature-tags">
-                            <span>Face Tracker</span><span>Neural Memory</span><span>Smart HUD</span><span>Audio Diarizer</span>
+                            <span>Face Tracker</span><span>Neural Memory</span><span>Whisper Tiny</span>
                         </div>
                         <div class="feature-arrow">
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -591,6 +592,8 @@
                                     </button>
                                 </div>
                             </div>
+                            <label><input type="checkbox" id="adaptive" checked> Adjust level after three exercises</label>
+                            <label><input type="checkbox" id="online"> Try an AI-generated exercise</label>
                             <button id="generateBtn" class="btn-generate-main" onclick="generatePuzzle()">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                                 Generate Exercise
@@ -1066,14 +1069,14 @@
                     <div class="v2-portal-title-group">
                         <div class="v2-pill-tag">
                             <span class="v2-pulse-dot"></span>
-                            <span>SYNAPTIA V2.0 LIVE ENVIRONMENT</span>
+                            <span>ON THIS DEVICE</span>
                         </div>
-                        <h2 class="v2-portal-title">Multimodal Vision & Memory Engine</h2>
-                        <p class="v2-portal-sub">Real-time WebRTC face tracking, speech diarization, and Ray-Ban smart glass HUD interface.</p>
+                        <h2 class="v2-portal-title">Vision &amp; Memory</h2>
+                        <p class="v2-portal-sub">Recall a person’s saved highlights or capture a new conversation.</p>
                     </div>
                     <div class="v2-portal-actions">
-                        <a href="http://localhost:3000" target="_blank" rel="noopener noreferrer" class="btn btn-hero btn-sm">
-                            <span>Open in Fullscreen</span>
+                        <a href="/static/memory.html" target="_blank" rel="noopener noreferrer" class="btn btn-hero btn-sm">
+                            <span>Open in new tab</span>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                                 <polyline points="15 3 21 3 21 9"/>
@@ -1084,7 +1087,7 @@
                 </div>
 
                 <div class="v2-frame-wrapper glass-panel">
-                    <iframe id="v2AppFrame" data-src="http://localhost:3000" class="v2-app-frame" allow="camera; microphone; display-capture; autoplay" title="Synaptia V2 Multimodal Vision"></iframe>
+                    <iframe id="v2AppFrame" data-src="/static/memory.html" class="v2-app-frame" allow="camera; microphone; autoplay" title="Vision and Memory"></iframe>
                 </div>
             </div>
         </div>

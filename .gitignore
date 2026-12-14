@@ -46,3 +46,8 @@ Thumbs.db
 htmlcov/
 .coverage
 coverage.xml
+
+# Generated deployment and private runtime records
+/public/
+/static/data/*.json
+/SynaptiaV2-main/inference/data/*.json

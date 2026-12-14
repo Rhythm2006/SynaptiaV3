@@ -8,13 +8,10 @@
    Loaded via ESM CDN — no bundler required.
    firebase-config.js handles app init.
    ============================================ */
-import {
-  db, auth,
-  saveSession, loadSession, saveHistoryEntry,
-  syncUserProfile, loadUserProfile, saveUserProgress, saveUserHistoryEntry,
-  logPuzzleEvent, logAnalyticsEvent,
-  signInWithGoogle, firebaseSignOut, onAuthChange,
-} from '/static/firebase-config.js';
+import {exercise, matches, nextLevel} from './training.mjs';
+let cloud;
+const logPuzzleEvent = (...args) => _authUser && cloud?.logPuzzleEvent(...args);
+const saveHistoryEntry = (...args) => _authUser && cloud?.saveHistoryEntry(...args);
 
 /* ============================================
    CONFIG
@@ -104,7 +101,7 @@ function toggleTheme() {
 function navigateTo(page) {
   const prevPage = State.currentPage;
   if (prevPage === 'v2' && page !== 'v2') {
-    if (typeof v2Cleanup === 'function') v2Cleanup();
+    $('#v2AppFrame').removeAttribute('src');
   }
 
   // Hide all pages
@@ -199,17 +196,20 @@ async function generatePuzzle() {
   $('#generateBtn').disabled = true;
 
   try {
-    const puzzle = await api('/api/puzzle/generate', {
-      method: 'POST',
-      body: JSON.stringify({ difficulty: State.difficulty, type: State.puzzleType }),
-    });
-
-    if (puzzle.error) {
-      const msg = puzzle.error;
-      toast('Generation failed — please try again.', 'error');
-      console.error('[Synaptia] Puzzle generation error:', msg);
-      return;
+    const {difficulty, puzzleType} = State;
+    let puzzle;
+    if ($('#online').checked) {
+      try {
+        const generated = await api('/api/puzzle/generate', {
+          method: 'POST', signal: AbortSignal.timeout(12000),
+          body: JSON.stringify({difficulty, type:puzzleType}),
+        });
+        if (generated.answer && generated.question && generated.hints?.length >= 3 &&
+            generated.validation?.passed && generated.model_used !== 'Synaptia Cognitive Engine') puzzle = generated;
+      } catch (error) { console.warn('Online exercise unavailable', error); }
+      if (!puzzle) toast('AI unavailable. Using a local exercise.', 'info');
     }
+    puzzle ||= exercise(puzzleType,difficulty,State.puzzle);
 
     State.puzzle = puzzle;
     State.hintsUsed = 0;
@@ -314,10 +314,9 @@ async function checkAnswer() {
 
   $('#submitBtn').disabled = true;
   try {
-    const result = await api(`/api/puzzle/${State.puzzle.id}/check`, {
-      method: 'POST',
-      body: JSON.stringify({ answer }),
-    });
+    if (State.puzzle.finished) return;
+    const result = {correct:matches(answer,State.puzzle.answer)};
+    if (result.correct) State.puzzle.finished = State.puzzle.solved = true;
 
     showFeedback(result.correct);
 
@@ -396,10 +395,7 @@ async function getHint(index) {
   if (target >= 3) { toast('All 3 hints revealed!', 'info'); return; }
 
   try {
-    const data = await api(`/api/puzzle/${State.puzzle.id}/hint`, {
-      method: 'POST',
-      body: JSON.stringify({ hint_number: target }),
-    });
+    const data = {hint:State.puzzle.hints[target]};
 
     State.hintsUsed = Math.max(State.hintsUsed, target + 1);
     State.totalHints++;
@@ -431,7 +427,7 @@ function updateHintCount() {
 async function showSolution() {
   if (!State.puzzle) return;
   try {
-    const sol = await api(`/api/puzzle/${State.puzzle.id}/solution`);
+    const sol = State.puzzle;
 
     let html = `
       <div>
@@ -467,7 +463,8 @@ async function showSolution() {
     $('#solutionBody').innerHTML = html;
     $('#solutionModal').classList.remove('hidden');
 
-    if (!State.puzzle.solved) {
+    if (!State.puzzle.finished) {
+      State.puzzle.finished = true;
       addHistory(State.puzzle, false, 0, 0);
       stopTimer();
       disablePuzzleInputs();
@@ -543,12 +540,20 @@ async function sendChatMessage() {
   const typingEl = showTypingIndicator();
 
   try {
+    if (State.chatMode === 'hint_bot' && State.puzzle) {
+      removeTypingIndicator(typingEl);
+      const index = Math.min(State.hintsUsed,2);
+      if (State.hintsUsed < 3 && !State.puzzle.finished) await getHint(index);
+      addBotMessage(State.puzzle.hints[index]);
+      return;
+    }
     const data = await api('/api/chat', {
       method: 'POST',
       body: JSON.stringify({
         session_id: State.sessionId,
         message: msg,
         puzzle_id: State.puzzle?.id || null,
+        exercise: State.puzzle,
         hints_used: State.hintsUsed,
         chat_mode: State.chatMode,
       }),
@@ -693,6 +698,13 @@ function addHistory(puzzle, solved, score, elapsed) {
     timestamp: Date.now(),
   };
   State.history.unshift(entry);
+  if ($('#adaptive').checked) {
+    const level = nextLevel(State.history, State.difficulty);
+    if (level !== State.difficulty) {
+      selectDifficulty(level);
+      toast('Next difficulty: '+level,'info');
+    }
+  }
   if (State.history.length > 50) State.history.pop();
   localStorage.setItem('puzzleai-history', JSON.stringify(State.history));
   renderHistory();
@@ -1021,6 +1033,10 @@ function updateDisciplinePanel(type) {
 /* ============================================
    INIT
    ============================================ */
+const progress = JSON.parse(localStorage.getItem('synaptia-progress') || '{}');
+for (const field of ['score','solved','attempts','totalHints']) {
+  if (Number.isFinite(progress[field])) State[field] = progress[field];
+}
 applyTheme();
 renderHistory();
 updateNavStats();
@@ -1076,7 +1092,9 @@ console.log('[Synaptia] Neurological Companion Platform — loaded successfully'
 let _authResolved = false;
 let _authUser = null;
 
-onAuthChange(async (user) => {
+import('/static/firebase-config.js').then(module => {
+  cloud = module;
+  module.onAuthChange(async (user) => {
   _authUser = user;
   _authResolved = true;
 
@@ -1088,14 +1106,11 @@ onAuthChange(async (user) => {
   if (!user) {
     if (logoutBtn) logoutBtn.style.display = 'none';
     if (userProfile) userProfile.style.display = 'none';
-    // Redirect unauthenticated visitor to /login
-    if (window.location.pathname !== '/login') {
-      window.location.replace('/login');
-    }
+    // Guest training and memory stay available independently of Firebase.
     return;
   }
 
-  // User is authenticated
+  $('#loginLink').hidden = true;
   if (logoutBtn) logoutBtn.style.display = 'inline-flex';
   if (userProfile) {
     userProfile.style.display = 'inline-flex';
@@ -1111,11 +1126,11 @@ onAuthChange(async (user) => {
   }
 
   console.log('[Synaptia/Firebase] Auth state: signed in —', user.email || user.uid);
-  try { logAnalyticsEvent('session_start', { uid: user.uid }); } catch (_) {}
+  try { cloud.logAnalyticsEvent('session_start', { uid: user.uid }); } catch (_) {}
 
   // Sync / load user-scoped profile and restore saved progress
   try {
-    const profile = await syncUserProfile(user);
+    const profile = await cloud.syncUserProfile(user);
     if (profile) {
       if (profile.score !== undefined && profile.score > State.score) {
         State.score = profile.score;
@@ -1125,13 +1140,14 @@ onAuthChange(async (user) => {
           State.achievements = profile.achievements;
         }
         updateNavStats();
-        renderStats();
+        renderStatsPage();
       }
     }
   } catch (err) {
     console.warn('[Synaptia/Firebase] Failed restoring profile data:', err);
   }
-});
+  });
+}).catch(() => console.info('Local mode. Cloud sync is unavailable.'));
 
 /* ============================================
    FIREBASE — GOOGLE AUTH WRAPPERS
@@ -1140,7 +1156,7 @@ onAuthChange(async (user) => {
    ============================================ */
 window.signInWithGoogle = async function () {
   try {
-    const user = await signInWithGoogle();
+    const user = await cloud.signInWithGoogle();
     toast(`Signed in as ${user.displayName || user.email}`, 'success');
   } catch (err) {
     toast('Sign-in failed — please try again.', 'error');
@@ -1149,7 +1165,7 @@ window.signInWithGoogle = async function () {
 
 window.firebaseSignOut = async function () {
   try {
-    await firebaseSignOut();
+    await cloud.firebaseSignOut();
     toast('Signed out successfully.', 'info');
   } catch (err) {
     toast('Sign-out failed.', 'error');
@@ -1165,7 +1181,7 @@ window.handleLogout = async function () {
   const btn = $('#logoutBtn');
   if (btn) { btn.disabled = true; btn.style.opacity = '0.6'; }
   try {
-    await firebaseSignOut();
+    await cloud.firebaseSignOut();
     window.location.replace('/login');
   } catch (err) {
     toast('Sign-out failed — please try again.', 'error');
@@ -1180,7 +1196,9 @@ window.handleLogout = async function () {
    ============================================ */
 async function persistSession() {
   try {
-    await saveSession(State.sessionId, {
+    localStorage.setItem('synaptia-progress', JSON.stringify({score:State.score, solved:State.solved, attempts:State.attempts, totalHints:State.totalHints}));
+    if (!_authUser) return;
+    await cloud.saveSession(State.sessionId, {
       score:       State.score,
       solved:      State.solved,
       attempts:    State.attempts,
@@ -1189,7 +1207,7 @@ async function persistSession() {
     });
 
     if (_authUser && _authUser.uid) {
-      await saveUserProgress(_authUser.uid, {
+      await cloud.saveUserProgress(_authUser.uid, {
         score:        State.score,
         solved:       State.solved,
         attempts:     State.attempts,
@@ -1791,13 +1809,13 @@ window.navigateTo = (function(prev) {
 
 /* ============================================================
    SYNAPTIA V2 — LIVE PORTAL CONTROLLER
-   Direct integration with Synaptia V2 Next.js Environment
+   Same-origin camera and speech tools
    ============================================================ */
 
 function initV2Page() {
   const frame = $('#v2AppFrame');
   if (frame && (!frame.src || frame.src === 'about:blank' || frame.src === window.location.href)) {
-    frame.src = 'http://localhost:3000';
+    frame.src = frame.dataset.src;
   }
 }
 

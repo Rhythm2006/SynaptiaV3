@@ -137,6 +137,11 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/assets/<path:filename>")
+def model_asset(filename):
+    return send_from_directory(os.path.join(BASE_DIR, "public", "assets"), filename)
+
+
 @app.route("/login")
 def login():
     """Serve the authentication page"""
@@ -259,6 +264,8 @@ def chat():
         if puzzle_id:
             puzzle = puzzle_gen.get_puzzle(puzzle_id)
 
+        if not puzzle and isinstance(data.get("exercise"), dict):
+            puzzle = data["exercise"]
         response = hint_provider.chat(session_id, user_message, puzzle, hints_used, chat_mode)
         return jsonify({"response": response}), 200
 
@@ -322,24 +329,6 @@ def health():
         "timestamp": datetime.now().isoformat(),
         "puzzle_model": puzzle_gen.active_model_display,
         "chat_model":   hint_provider.active_model_display,
-    }), 200
-
-
-@app.route("/api/debug", methods=["GET"])
-def debug_environ():
-    """Temporary debug endpoint — dumps WSGI environ keys for Vercel routing diagnosis."""
-    from flask import request as _req
-    env = _req.environ
-    interesting = {}
-    for key in sorted(env.keys()):
-        val = env[key]
-        if isinstance(val, str) and len(val) < 500:
-            interesting[key] = val
-    return jsonify({
-        "flask_path": _req.path,
-        "flask_url":  _req.url,
-        "flask_method": _req.method,
-        "environ": interesting,
     }), 200
 
 

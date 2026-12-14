@@ -1,13 +1,13 @@
 {
-  "version": 2,
+  "buildCommand": "bash scripts/build.sh",
+  "outputDirectory": "public",
   "rewrites": [
-    {
-      "source": "/static/(.*)",
-      "destination": "/static/$1"
-    },
-    {
-      "source": "/(.*)",
-      "destination": "/api/index.py?__path__=/$1"
-    }
+    { "source": "/login", "destination": "/login.html" },
+    { "source": "/api/(.*)", "destination": "/api/index.py?__path__=/api/$1" }
+  ],
+  "headers": [
+    { "source": "/assets/(.*)", "headers": [
+      { "key": "Cache-Control", "value": "public, max-age=604800" }
+    ]}
   ]
 }
